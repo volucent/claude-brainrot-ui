@@ -669,11 +669,19 @@ select:focus { outline: none; border-color: var(--think-c1); }
     { text:'░░░░░',    x:1290, y:36, c:'#a855f755', sz:18 },
   ];
 
+  // ── Speed (1 = slow, higher = faster) ─────────────────
+  const SPEED = 3;
+
   // ── Game state ─────────────────────────────────────────
   let tick=0, score=0, scrollPh=0, bgScroll=0;
   let px=LC[1], pTargetX=LC[1], pLane=1, pFrame=0;
-  let jumping=false, jumpT=0, nJump=80, nSwitch=140;
-  let objects=[], nTrain=90, nCoin=30, nSign=110;
+  let jumping=false, jumpT=0;
+  let nJump   = (80  / SPEED)|0;
+  let nSwitch = (140 / SPEED)|0;
+  let objects=[];
+  let nTrain  = (90  / SPEED)|0;
+  let nCoin   = (30  / SPEED)|0;
+  let nSign   = (110 / SPEED)|0;
   let stationIdx=0, stationTick=0;
   let animId=null;
 
@@ -681,44 +689,44 @@ select:focus { outline: none; border-color: var(--think-c1); }
   function update() {
     tick++;
     score     = (tick * 0.4) | 0;
-    scrollPh  = (scrollPh + 0.003) % 1;
-    bgScroll += 0.3;
+    scrollPh  = (scrollPh + 0.003 * SPEED) % 1;
+    bgScroll += 0.3 * SPEED;
 
-    if (tick % 10 === 0) pFrame = (pFrame + 1) % 4;
+    if (tick % Math.max(1, (10 / SPEED)|0) === 0) pFrame = (pFrame + 1) % 4;
 
-    if (--nJump <= 0) { jumping=true; jumpT=0; nJump=110+((Math.random()*180)|0); }
-    if (jumping) { jumpT += 0.032; if (jumpT >= Math.PI) jumping=false; }
+    if (--nJump <= 0) { jumping=true; jumpT=0; nJump=((110+Math.random()*180)/SPEED)|0; }
+    if (jumping) { jumpT += 0.032 * SPEED; if (jumpT >= Math.PI) jumping=false; }
 
     if (--nSwitch <= 0) {
       pLane     = [0,1,2].filter(l => l!==pLane)[(Math.random()*2)|0];
       pTargetX  = LC[pLane];
-      nSwitch   = 120 + ((Math.random()*220)|0);
+      nSwitch   = ((120 + Math.random()*220) / SPEED)|0;
     }
-    px += (pTargetX - px) * 0.07;
+    px += (pTargetX - px) * Math.min(0.5, 0.07 * SPEED);
 
-    const spd = Math.min(0.10 + tick*0.0001, 0.32);
+    const spd = Math.min((0.10 + tick*0.0001) * SPEED, 0.32 * SPEED);
     for (const o of objects) o.z -= spd;
     objects = objects.filter(o => o.z > ZN * 0.5);
 
     if (--nTrain <= 0) {
       objects.push({ type:'train', lane:(Math.random()*3)|0, z:ZF,
         col: TCOLS[(Math.random()*TCOLS.length)|0] });
-      nTrain = (70+Math.random()*100)|0;
+      nTrain = ((70+Math.random()*100) / SPEED)|0;
     }
     if (--nCoin <= 0) {
       const lane = (Math.random()*3)|0;
       const n    = 4 + ((Math.random()*5)|0);
       for (let i=0; i<n; i++) objects.push({ type:'coin', lane, z:ZF - i*3.5 });
-      nCoin = (28+Math.random()*45)|0;
+      nCoin = ((28+Math.random()*45) / SPEED)|0;
     }
     if (--nSign <= 0) {
       objects.push({ type:'sign', z:ZF,
         text: SIGN_TEXTS[(Math.random()*SIGN_TEXTS.length)|0],
         col:  SIGN_COLS[(Math.random()*SIGN_COLS.length)|0] });
-      nSign = (85+Math.random()*120)|0;
+      nSign = ((85+Math.random()*120) / SPEED)|0;
     }
     stationTick++;
-    if (stationTick > 380) { stationTick=0; stationIdx=(stationIdx+1)%STATIONS.length; }
+    if (stationTick > (380/SPEED)|0) { stationTick=0; stationIdx=(stationIdx+1)%STATIONS.length; }
   }
 
   // ── Draw background ────────────────────────────────────
