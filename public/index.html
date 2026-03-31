@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Claude Stream</title>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://www.youtube.com/iframe_api"></script>
 <style>
 /* ── Reset & Base ─────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -38,14 +39,47 @@ html, body {
   line-height: 1.6;
 }
 
-/* ── Layout ───────────────────────────────────────────────── */
+/* ── Top-level split layout ───────────────────────────────── */
+#layout {
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* ── Video pane (left 50%) ────────────────────────────────── */
+#video-pane {
+  width: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  border-right: 1px solid var(--border);
+}
+
+.video-container {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #000;
+}
+
+.video-container iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+/* ── Chat pane (right 50%) ────────────────────────────────── */
 #app {
+  flex: 1;
   display: flex;
   flex-direction: column;
   height: 100vh;
-  max-width: 860px;
-  margin: 0 auto;
   padding: 0 16px;
+  min-width: 0;
 }
 
 /* ── Header ───────────────────────────────────────────────── */
@@ -522,60 +556,84 @@ select:focus { outline: none; border-color: var(--think-c1); }
 </style>
 </head>
 <body>
-<div id="app">
+<div id="layout">
 
-  <!-- Header -->
-  <header>
-    <div class="logo">
-      <div class="logo-icon">✦</div>
-      Claude Stream
-    </div>
-    <div class="controls">
-      <button class="toggle-btn active" id="thinking-toggle" title="Toggle extended thinking">
-        <span class="dot"></span>
-        Thinking
-      </button>
-      <select id="model-select">
-        <option value="claude-sonnet-4-6">Sonnet 4.6</option>
-        <option value="claude-opus-4-6">Opus 4.6</option>
-        <option value="claude-haiku-4-5-20251001">Haiku 4.5</option>
-      </select>
-    </div>
-  </header>
-
-  <!-- Messages -->
-  <div id="messages">
-    <div id="welcome">
-      <div class="big-icon">✦</div>
-      <h2>Claude Stream</h2>
-      <p>Real-time streaming with extended thinking visualization</p>
+  <!-- Video pane -->
+  <div id="video-pane">
+    <div class="video-container">
+      <div id="yt-player"></div>
     </div>
   </div>
 
-  <!-- Error -->
-  <div id="error-toast"></div>
+  <!-- Chat pane -->
+  <div id="app">
 
-  <!-- Input -->
-  <div id="input-area">
-    <div class="input-row">
-      <textarea
-        id="user-input"
-        placeholder="Message Claude… (Shift+Enter for newline)"
-        rows="1"
-      ></textarea>
-      <button id="send-btn" title="Send (Enter)">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="22" y1="2" x2="11" y2="13"></line>
-          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-        </svg>
-      </button>
+    <!-- Header -->
+    <header>
+      <div class="logo">
+        <div class="logo-icon">✦</div>
+        Claude Stream
+      </div>
+      <div class="controls">
+        <button class="toggle-btn active" id="thinking-toggle" title="Toggle extended thinking">
+          <span class="dot"></span>
+          Thinking
+        </button>
+        <select id="model-select">
+          <option value="claude-sonnet-4-6">Sonnet 4.6</option>
+          <option value="claude-opus-4-6">Opus 4.6</option>
+          <option value="claude-haiku-4-5-20251001">Haiku 4.5</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- Messages -->
+    <div id="messages">
+      <div id="welcome">
+        <div class="big-icon">✦</div>
+        <h2>Claude Stream</h2>
+        <p>Real-time streaming with extended thinking visualization</p>
+      </div>
     </div>
-    <div class="hint">Enter to send · Shift+Enter for newline</div>
-  </div>
 
+    <!-- Error -->
+    <div id="error-toast"></div>
+
+    <!-- Input -->
+    <div id="input-area">
+      <div class="input-row">
+        <textarea
+          id="user-input"
+          placeholder="Message Claude… (Shift+Enter for newline)"
+          rows="1"
+        ></textarea>
+        <button id="send-btn" title="Send (Enter)">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="22" y1="2" x2="11" y2="13"></line>
+            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+          </svg>
+        </button>
+      </div>
+      <div class="hint">Enter to send · Shift+Enter for newline</div>
+    </div>
+
+  </div>
 </div>
 
 <script>
+// ── YouTube IFrame API ─────────────────────────────────────
+let ytPlayer = null;
+
+function onYouTubeIframeAPIReady() {
+  ytPlayer = new YT.Player('yt-player', {
+    videoId: 'AqZ8Twh9NU4',
+    playerVars: { rel: 0, modestbranding: 1 },
+  });
+}
+
+function ytPlay()  { ytPlayer?.playVideo?.(); }
+function ytPause() { ytPlayer?.pauseVideo?.(); }
+
 // ── State ──────────────────────────────────────────────────
 const history = [];   // { role, content: string | array }
 let streaming = false;
@@ -725,7 +783,7 @@ function createAssistantMessage() {
       currentBlock = blockType;
       if (blockType === 'thinking') {
         thinkWrap.style.display = '';
-        // Auto-scroll thinking body
+        ytPlay();
       }
       if (blockType === 'text') {
         // cursor moves to response area
@@ -752,6 +810,7 @@ function createAssistantMessage() {
         const label = thinkHeader.querySelector('.label');
         label.textContent = `Thinking (${thinkingText.length.toLocaleString()} chars)`;
         thinkWrap.classList.remove('streaming');
+        ytPause();
       }
       currentBlock = null;
     },
@@ -771,8 +830,7 @@ function createAssistantMessage() {
           `${(usage.input_tokens || 0).toLocaleString()} in · ${(usage.output_tokens || 0).toLocaleString()} out tokens`;
       }
 
-      // Build content for history
-      // Use the content array returned by server (includes thinking blocks)
+      // Use the content array returned by server (includes thinking blocks with signatures)
       return content || [{ type: 'text', text: responseText }];
     },
   };
