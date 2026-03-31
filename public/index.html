@@ -620,167 +620,294 @@ select:focus { outline: none; border-color: var(--think-c1); }
 </div>
 
 <script>
-// ── ASCII Subway Surfers ───────────────────────────────────
+// ── ASCII Subway Surfers (perspective) ────────────────────
 (function () {
   const canvas = document.getElementById('ascii-canvas');
   const ctx    = canvas.getContext('2d');
   const W = 640, H = 360;
   canvas.width = W; canvas.height = H;
 
-  const MFONT = "14px 'Courier New',monospace";
-  ctx.font = MFONT;
-  const CW = ctx.measureText('M').width;
-  const CH = 18;
+  // ── Perspective constants ──────────────────────────────
+  const VPX = 320, VPY = 88;          // vanishing point
+  const GY  = 306;                     // ground Y at near depth
+  const ZN  = 1,   ZF  = 80;          // near / far depth
+  const TL  = 158, TR  = 482;         // track left / right at near ground
+  const LW  = (TR - TL) / 3;          // lane width at near ≈ 108
+  const LC  = [TL+LW*0.5, TL+LW*1.5, TL+LW*2.5]; // centers: [212, 320, 428]
 
-  // 3 lanes: separators at y=50,140,230,320; floor = sep[i+1]-8
-  const SEP   = [50, 140, 230, 320];
-  const FLOOR = [132, 222, 312];
-  const PX    = 88; // player X
+  // project world-x at depth z → screen {x, y, s}
+  function proj(wx, z) {
+    const s = ZN / z;
+    return { x: VPX + (wx - VPX)*s, y: VPY + (GY - VPY)*s, s };
+  }
 
-  const FRAMES = [
-    [' O ', '/|\\', '/ \\'],
-    [' O ', '-|-', '/ \\'],
-    [' O ', '\\|/', '\\ /'],
-    [' O ', '/|\\', '\\ /'],
+  // ── Player sprites (view from behind) ─────────────────
+  const PSPR = [
+    [' _ ','(O)','\\|/',' | ','/ \\'],
+    [' _ ','(O)','-|-',' | ','/ \\'],
+    [' _ ','(O)','/|\\','\\| ','/ \\'],
+    [' _ ','(O)','-|-',' | ','\\ /'],
   ];
-  const JUMP_SPR = ['\\O/', ' ^ ', '   '];
+  const JSPR = ['\\O/','\\^/',' | ','   ','   '];
 
-  const TRAINS = [
-    { rows: ['╔══════╗','║[████]║','║──────║','╚══════╝'], color: '#dc2626' },
-    { rows: ['┌──────────┐','│[██][██]  │','│──────────│','└──────────┘'], color: '#ea580c' },
-    { rows: ['╔════════╗','║ ██████ ║','║ []  [] ║','╚════════╝'], color: '#b91c1c' },
-  ];
+  // ── Graffiti & train colors ────────────────────────────
+  const GRAFFS = ['★SUBWAY★','░BLAZE░','WILD STY','//RUSH//','SURFERS!','ZAP!ZAP','▓▓▓▓▓▓','MTA LINE','BOOM ZAP'];
+  const GCOLS  = ['#7c3aed','#06b6d4','#a855f7','#3b82f6','#ec4899'];
+  const TCOLS  = ['#dc2626','#ea580c','#9333ea','#0891b2','#15803d'];
 
-  const BG = [
-    { text:'SUBWAY',   x:20,   y:32, c:'#7c3aed66', sz:20 },
-    { text:'★ ★ ★',  x:180,  y:40, c:'#fbbf2455', sz:16 },
-    { text:'WILD',    x:330,  y:28, c:'#06b6d466', sz:22 },
-    { text:'▓▓▓▓',   x:480,  y:36, c:'#a855f755', sz:18 },
-    { text:'RUSH',    x:630,  y:30, c:'#ef444466', sz:20 },
-    { text:'SURFERS', x:790,  y:38, c:'#7c3aed66', sz:20 },
-    { text:'♦ ♦ ♦', x:980,  y:32, c:'#fbbf2455', sz:16 },
-    { text:'BLAZE',   x:1130, y:28, c:'#06b6d466', sz:22 },
-    { text:'░░░░░',   x:1290, y:36, c:'#a855f755', sz:18 },
-  ];
+  // ── Game state ─────────────────────────────────────────
+  let tick=0, score=0, scrollPh=0;
+  let px=LC[1], pTargetX=LC[1], pLane=1, pFrame=0;
+  let jumping=false, jumpT=0, nJump=55, nSwitch=100;
+  let objects=[], nTrain=75, nCoin=22;
+  let animId=null;
 
-  const SLINES = Array.from({ length: 18 }, () => ({
-    x: Math.random() * W,
-    y: SEP[0] + 5 + Math.random() * (SEP[3] - SEP[0] - 10),
-    len: 4 + ((Math.random() * 8) | 0),
-    spd: 5 + Math.random() * 5,
-  }));
-
-  let tick=0, score=0, bgScroll=0;
-  let pAnim=0, pLane=1, jumping=false, jumpT=0;
-  let nJump=70, nSwitch=130, objects=[], nTrain=90, nCoin=30;
-  let animId=null, paused=true;
-
+  // ── Update ─────────────────────────────────────────────
   function update() {
-    tick++; score = (tick * 0.35) | 0; bgScroll += 0.65;
-    if (tick % 5 === 0) pAnim = (pAnim + 1) % 4;
+    tick++;
+    score     = (tick * 0.4) | 0;
+    scrollPh  = (scrollPh + 0.014) % 1;
 
-    if (--nJump <= 0) { jumping=true; jumpT=0; nJump = 80+((Math.random()*130)|0); }
-    if (jumping) { jumpT += 0.08; if (jumpT >= Math.PI) jumping = false; }
+    if (tick % 5 === 0) pFrame = (pFrame + 1) % 4;
+
+    if (--nJump <= 0) { jumping=true; jumpT=0; nJump=65+((Math.random()*120)|0); }
+    if (jumping) { jumpT += 0.07; if (jumpT >= Math.PI) jumping=false; }
 
     if (--nSwitch <= 0) {
-      const opts = [0,1,2].filter(l => l !== pLane);
-      pLane = opts[(Math.random()*2)|0];
-      nSwitch = 70 + ((Math.random()*150)|0);
+      pLane     = [0,1,2].filter(l => l!==pLane)[(Math.random()*2)|0];
+      pTargetX  = LC[pLane];
+      nSwitch   = 65 + ((Math.random()*140)|0);
     }
+    px += (pTargetX - px) * 0.13;
 
-    const spd = Math.min(2.5 + tick*0.0018, 7);
-    for (const o of objects) o.x -= spd;
-    objects = objects.filter(o => o.x > -200);
+    const spd = Math.min(0.55 + tick*0.001, 1.4);
+    for (const o of objects) o.z -= spd;
+    objects = objects.filter(o => o.z > ZN * 0.5);
 
     if (--nTrain <= 0) {
-      objects.push({ type:'train', lane:(Math.random()*3)|0, x:W+10, design:TRAINS[(Math.random()*TRAINS.length)|0] });
-      nTrain = (65 + Math.random()*100)|0;
+      objects.push({ type:'train', lane:(Math.random()*3)|0, z:ZF,
+        col: TCOLS[(Math.random()*TCOLS.length)|0] });
+      nTrain = (55+Math.random()*80)|0;
     }
     if (--nCoin <= 0) {
       const lane = (Math.random()*3)|0;
-      const n = 3 + ((Math.random()*5)|0);
-      for (let i=0; i<n; i++) objects.push({ type:'coin', lane, x:W+10+i*CW*2.5 });
-      nCoin = (30 + Math.random()*50)|0;
+      const n    = 4 + ((Math.random()*5)|0);
+      for (let i=0; i<n; i++) objects.push({ type:'coin', lane, z:ZF - i*3.5 });
+      nCoin = (20+Math.random()*35)|0;
     }
-
-    for (const sl of SLINES) { sl.x -= sl.spd; if (sl.x + sl.len*CW < 0) sl.x = W + sl.len*CW; }
   }
 
-  function draw() {
-    ctx.fillStyle = '#09090d'; ctx.fillRect(0,0,W,H);
+  // ── Draw background ────────────────────────────────────
+  function drawBg() {
+    // Sky
+    const g = ctx.createLinearGradient(0,0,0,VPY+30);
+    g.addColorStop(0,'#03030a'); g.addColorStop(1,'#0c0c20');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
 
-    // Graffiti wall
-    ctx.fillStyle = '#0b0b16'; ctx.fillRect(0,0,W,SEP[0]);
-    for (const g of BG) {
-      ctx.font = `bold ${g.sz}px 'Courier New',monospace`;
-      ctx.fillStyle = g.c;
-      const x = ((g.x - bgScroll*0.28) % 1400 + 1400) % 1400;
-      if (x < 720) ctx.fillText(g.text, x, g.y);
-    }
+    // Tunnel arch above VP
+    ctx.fillStyle = '#131325';
+    ctx.beginPath();
+    ctx.moveTo(VPX-195,VPY);
+    ctx.quadraticCurveTo(VPX, VPY-100, VPX+195, VPY);
+    ctx.lineTo(VPX,VPY); ctx.closePath(); ctx.fill();
 
-    // Lane backgrounds
-    ctx.font = MFONT;
-    for (let i=0; i<3; i++) {
-      ctx.fillStyle = i%2===0 ? '#0c0c18' : '#0d0d1a';
-      ctx.fillRect(0, SEP[i], W, SEP[i+1]-SEP[i]);
-    }
+    // Left tunnel wall
+    ctx.fillStyle = '#0c0c1c';
+    ctx.beginPath();
+    ctx.moveTo(VPX,VPY); ctx.lineTo(0,VPY); ctx.lineTo(0,GY); ctx.lineTo(TL,GY);
+    ctx.closePath(); ctx.fill();
 
-    // Lane separators
-    ctx.fillStyle = '#22223a';
-    const dashLine = '─'.repeat(Math.ceil(W/CW)+2);
-    for (const sy of SEP) ctx.fillText(dashLine, 0, sy + CH*0.65);
+    // Right tunnel wall
+    ctx.beginPath();
+    ctx.moveTo(VPX,VPY); ctx.lineTo(W,VPY); ctx.lineTo(W,GY); ctx.lineTo(TR,GY);
+    ctx.closePath(); ctx.fill();
 
-    // Speed lines
-    ctx.fillStyle = '#18182e';
-    for (const sl of SLINES) ctx.fillText('─'.repeat(sl.len), sl.x, sl.y);
-
-    // Objects
-    for (const o of objects) {
-      const fy = FLOOR[o.lane];
-      if (o.type === 'train') {
-        ctx.fillStyle = o.design.color;
-        const rows = o.design.rows;
-        for (let r=0; r<rows.length; r++)
-          ctx.fillText(rows[r], o.x, fy - (rows.length-1-r)*CH);
+    // Wall graffiti (perspective-scrolled, both sides)
+    for (let i=0; i<14; i++) {
+      const t   = ((i/14) + scrollPh*0.5) % 1;
+      const z   = ZN + (ZF-ZN) * Math.pow(t, 0.5);
+      const s   = ZN / z;
+      const y   = VPY + (GY-VPY)*s;
+      if (y < VPY+4 || y > GY-4) continue;
+      const sz  = Math.max(6, (24+(i%4)*6)*s);
+      const txt = GRAFFS[(i+((scrollPh*7)|0)) % GRAFFS.length];
+      ctx.font  = `bold ${sz}px 'Courier New',monospace`;
+      ctx.fillStyle = GCOLS[i%GCOLS.length]+'55';
+      const lx  = VPX + (TL-VPX)*s;
+      const rx  = VPX + (TR-VPX)*s;
+      if (i%2===0) {
+        const tw = ctx.measureText(txt).width;
+        if (lx-tw-4 > 2) ctx.fillText(txt, lx-tw-4, y);
       } else {
-        ctx.fillStyle = '#fbbf24';
-        ctx.fillText(tick%6<3 ? '♦' : '◆', o.x, fy - CH*0.7);
+        if (rx+4 < W-2) ctx.fillText(txt, rx+4, y);
       }
     }
 
-    // Player
-    const fy = FLOOR[pLane];
-    const spr = jumping ? JUMP_SPR : FRAMES[pAnim];
-    const jOff = jumping ? -Math.sin(jumpT)*36 : 0;
-    ctx.fillStyle = '#e2e2f0';
-    for (let r=0; r<spr.length; r++)
-      ctx.fillText(spr[r], PX, fy + jOff - (spr.length-1-r)*CH);
+    // Track ground (trapezoid)
+    const tg = ctx.createLinearGradient(0,VPY,0,GY);
+    tg.addColorStop(0,'#090914'); tg.addColorStop(1,'#111120');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.moveTo(VPX,VPY); ctx.lineTo(TL,GY); ctx.lineTo(TR,GY);
+    ctx.closePath(); ctx.fill();
+  }
 
-    // Underground
-    ctx.fillStyle = '#08080f';
-    ctx.fillRect(0, SEP[3]+CH, W, H-SEP[3]-CH);
+  // ── Draw track (ties + rails) ──────────────────────────
+  function drawTrack() {
+    // Railway ties
+    const NT = 30;
+    for (let i=0; i<NT; i++) {
+      const t  = ((i/NT)+scrollPh) % 1;
+      const z  = ZN + (ZF-ZN) * Math.pow(t, 0.42);
+      const s  = ZN / z;
+      const y  = VPY + (GY-VPY)*s;
+      if (y<=VPY || y>GY) continue;
+      const lx = VPX + (TL-VPX)*s;
+      const rx = VPX + (TR-VPX)*s;
+      ctx.strokeStyle = `rgba(24,24,52,${Math.min(0.9, s*2.8)})`;
+      ctx.lineWidth   = Math.max(1, 4*s);
+      ctx.beginPath(); ctx.moveTo(lx,y); ctx.lineTo(rx,y); ctx.stroke();
+    }
+
+    // Rail lines (converge at VP)
+    const railXs = [TL, TL+LW, TL+2*LW, TR];
+    for (const rx of railXs) {
+      const outer = rx===TL || rx===TR;
+      // double-rail effect: two thin lines close together
+      for (const off of [-1.5, 1.5]) {
+        ctx.strokeStyle = outer ? '#323268' : '#222244';
+        ctx.lineWidth   = outer ? 1.5 : 1;
+        ctx.beginPath();
+        ctx.moveTo(VPX, VPY);
+        ctx.lineTo(rx+off, GY);
+        ctx.stroke();
+      }
+    }
+
+    // Active lane highlight (faint)
+    const lEdge = proj(LC[pLane]-LW*0.44, ZF);
+    const rEdge = proj(LC[pLane]+LW*0.44, ZF);
+    ctx.fillStyle = 'rgba(124,58,237,0.04)';
+    ctx.beginPath();
+    ctx.moveTo(lEdge.x, lEdge.y); ctx.lineTo(rEdge.x, rEdge.y);
+    ctx.lineTo(LC[pLane]+LW*0.44, GY); ctx.lineTo(LC[pLane]-LW*0.44, GY);
+    ctx.closePath(); ctx.fill();
+  }
+
+  // ── Draw objects ───────────────────────────────────────
+  function drawObjects() {
+    const sorted = [...objects].sort((a,b) => b.z - a.z);
+
+    for (const o of sorted) {
+      const {x:cx, y:cy, s} = proj(LC[o.lane], o.z);
+      if (cy <= VPY || cy > GY+8) continue;
+
+      if (o.type === 'train') {
+        const tw = LW*s*0.88, th = 92*s;
+        const tx = cx-tw/2,   ty = cy-th;
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.beginPath(); ctx.ellipse(cx,cy+1,tw*0.42,3.5*s,0,0,Math.PI*2); ctx.fill();
+
+        // Body
+        ctx.fillStyle = o.col;
+        ctx.fillRect(tx, ty, tw, th);
+
+        // Roof stripe (lighter)
+        ctx.fillStyle = 'rgba(255,255,255,0.13)';
+        ctx.fillRect(tx, ty, tw, th*0.1);
+
+        // Side edge highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.07)';
+        ctx.fillRect(tx, ty, tw*0.05, th);
+
+        // Windows
+        if (tw > 12) {
+          const nw = Math.max(1, Math.round(tw/20));
+          const ww = tw*0.13, wh = th*0.28, wy = ty+th*0.18;
+          for (let w=0; w<nw; w++) {
+            const wx = tx + tw*(w+0.5)/nw - ww/2;
+            ctx.fillStyle = 'rgba(0,12,45,0.92)'; ctx.fillRect(wx,wy,ww,wh);
+            if (tw > 28) {
+              ctx.fillStyle = 'rgba(80,160,255,0.12)'; ctx.fillRect(wx,wy,ww*0.28,wh);
+            }
+          }
+        }
+
+        // Headlights
+        if (tw > 9) {
+          ctx.fillStyle = `rgba(255,225,110,${Math.min(1,s*1.8)})`;
+          ctx.fillRect(cx-tw*0.28, cy-th*0.05, tw*0.09, th*0.045);
+          ctx.fillRect(cx+tw*0.19, cy-th*0.05, tw*0.09, th*0.045);
+        }
+
+        // "MTA" label when big enough
+        if (tw > 44) {
+          const fsz = Math.max(8, 11*s);
+          ctx.font = `bold ${fsz}px 'Courier New',monospace`;
+          ctx.fillStyle = 'rgba(255,255,255,0.7)';
+          const lbl = 'MTA';
+          ctx.fillText(lbl, cx - ctx.measureText(lbl).width/2, ty+th*0.72);
+        }
+
+      } else { // coin
+        const r  = Math.max(2, 9*s);
+        const cy2 = cy - r*1.3;
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath(); ctx.arc(cx,cy2,r,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#fde68a';
+        ctx.beginPath(); ctx.arc(cx,cy2,r*0.58,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#d97706';
+        ctx.beginPath(); ctx.arc(cx,cy2,r*0.24,0,Math.PI*2); ctx.fill();
+      }
+    }
+  }
+
+  // ── Draw player ────────────────────────────────────────
+  function drawPlayer() {
+    const fy  = GY - 3;
+    const spr = jumping ? JSPR : PSPR[pFrame];
+    const jOff = jumping ? -Math.sin(jumpT)*48 : 0;
+    ctx.font = "bold 13px 'Courier New',monospace";
+    ctx.fillStyle = '#e2e2f0';
+    for (let r=0; r<spr.length; r++) {
+      const rw = ctx.measureText(spr[r]).width;
+      ctx.fillText(spr[r], px-rw/2, fy+jOff-(spr.length-1-r)*17);
+    }
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.beginPath(); ctx.ellipse(px,GY+2,17,4,0,0,Math.PI*2); ctx.fill();
+  }
+
+  // ── Draw frame ─────────────────────────────────────────
+  function draw() {
+    drawBg();
+    drawTrack();
+    drawObjects();
+    drawPlayer();
+
+    // Underground strip
+    ctx.fillStyle = '#07070e';
+    ctx.fillRect(0, GY, W, H-GY);
+    // Platform edge
+    ctx.strokeStyle = '#1a1a36'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0,GY); ctx.lineTo(W,GY); ctx.stroke();
 
     // HUD
     ctx.font = "bold 13px 'Courier New',monospace";
     ctx.fillStyle = '#7c3aed'; ctx.fillText('SUBWAY SURFERS', 8, 21);
     ctx.fillStyle = '#06b6d4'; ctx.fillText(`SCORE  ${String(score).padStart(6,'0')}`, W-178, 21);
-
-    // Paused overlay
-    if (paused) {
-      ctx.fillStyle = 'rgba(9,9,13,0.72)'; ctx.fillRect(0,0,W,H);
-      ctx.font = "bold 18px 'Courier New',monospace";
-      ctx.fillStyle = '#a855f7';
-      const pw = ctx.measureText('[ PAUSED ]').width;
-      ctx.fillText('[ PAUSED ]', (W-pw)/2, H/2);
-    }
+    ctx.font = "11px 'Courier New',monospace";
+    ctx.fillStyle = '#35355a'; ctx.fillText(`${(score*5).toLocaleString()}m`, W/2-22, 21);
   }
 
   function loop() { update(); draw(); animId = requestAnimationFrame(loop); }
 
   draw(); // initial static frame
 
-  window.asciiPlay  = function () { if (!animId) { paused=false; animId=requestAnimationFrame(loop); } };
-  window.asciiPause = function () { if (animId) { cancelAnimationFrame(animId); animId=null; } paused=true; draw(); };
+  window.asciiPlay  = function () { if (!animId) animId = requestAnimationFrame(loop); };
+  window.asciiPause = function () { if (animId) { cancelAnimationFrame(animId); animId=null; } };
 }());
 
 // ── State ──────────────────────────────────────────────────
