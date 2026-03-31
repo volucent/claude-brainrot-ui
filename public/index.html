@@ -673,17 +673,37 @@ select:focus { outline: none; border-color: var(--think-c1); }
   const SPEED = 3;
 
   // ── Game state ─────────────────────────────────────────
-  let tick=0, score=0, scrollPh=0, bgScroll=0;
-  let px=LC[1], pTargetX=LC[1], pLane=1, pFrame=0;
-  let jumping=false, jumpT=0;
-  let nJump   = (80  / SPEED)|0;
-  let nSwitch = (140 / SPEED)|0;
-  let objects=[];
-  let nTrain  = (90  / SPEED)|0;
-  let nCoin   = (30  / SPEED)|0;
-  let nSign   = (110 / SPEED)|0;
-  let stationIdx=0, stationTick=0;
-  let animId=null;
+  let tick      = 0;               // frame counter — drives all time-based logic
+  let score     = 0;               // distance score (tick × 0.4)
+  let coinCount = 0;               // total coins collected this run
+  let combo     = 1;               // coin combo multiplier (max ×8)
+  let comboTick = 0;               // tick of last coin collect, for combo timeout
+  let scrollPh  = 0;               // track-tie scroll phase [0..1)
+  let bgScroll  = 0;               // ceiling graffiti pixel offset
+
+  let px        = LC[1];           // player screen-x (lerps toward pTargetX)
+  let pTargetX  = LC[1];           // target lane centre x
+  let pLane     = 1;               // current lane index [0, 1, 2]
+  let pFrame    = 0;               // walk sprite frame [0..3]
+
+  let jumping   = false;           // true while player is mid-jump
+  let jumpT     = 0;               // jump phase [0..π]; sin gives arc height
+
+  let nJump     = (80  / SPEED)|0; // frames until auto-jump
+  let nSwitch   = (140 / SPEED)|0; // frames until lane switch
+
+  let objects   = [];              // active track objects: trains, coins, signs
+  let nTrain    = (90  / SPEED)|0; // frames until next train spawn
+  let nCoin     = (30  / SPEED)|0; // frames until next coin row
+  let nSign     = (110 / SPEED)|0; // frames until next overhead sign
+
+  let stationIdx  = 0;             // current station index into STATIONS[]
+  let stationTick = 0;             // ticks elapsed at current station
+
+  let particles   = [];            // coin-collect sparkle particles {x,y,vx,vy,life}
+  let inspClose   = 0;             // inspector closeness [0..1]; rises over time
+
+  let animId    = null;            // requestAnimationFrame handle (null = paused)
 
   // ── Update ─────────────────────────────────────────────
   function update() {
@@ -706,7 +726,33 @@ select:focus { outline: none; border-color: var(--think-c1); }
 
     const spd = Math.min((0.10 + tick*0.0001) * SPEED, 0.32 * SPEED);
     for (const o of objects) o.z -= spd;
-    objects = objects.filter(o => o.z > ZN * 0.5);
+
+    // Collect coins that reach the player; spawn gold sparkles
+    objects = objects.filter(o => {
+      if (o.type === 'coin' && o.z <= ZN) {
+        coinCount++;
+        combo     = Math.min(combo + 1, 8);
+        comboTick = tick;
+        const sp  = proj(LC[o.lane], ZN);
+        for (let i = 0; i < 7; i++) particles.push({
+          x: sp.x + (Math.random()-0.5)*36, y: sp.y - 8 - Math.random()*24,
+          vx: (Math.random()-0.5)*3.5, vy: -2 - Math.random()*2.5,
+          life: 0.8 + Math.random()*0.35,
+        });
+        return false;
+      }
+      return o.z > ZN * 0.5;
+    });
+
+    // Combo expires ~1 s after last coin
+    if (combo > 1 && tick - comboTick > (200 / SPEED)|0) combo = 1;
+
+    // Inspector slowly closes in (visual only)
+    inspClose = Math.min(1, inspClose + 0.00008 * SPEED);
+
+    // Age sparkle particles
+    for (const p of particles) { p.x += p.vx; p.y += p.vy; p.vy += 0.1; p.life -= 0.04; }
+    particles = particles.filter(p => p.life > 0);
 
     if (--nTrain <= 0) {
       objects.push({ type:'train', lane:(Math.random()*3)|0, z:ZF,
@@ -824,10 +870,13 @@ select:focus { outline: none; border-color: var(--think-c1); }
       }
     }
 
-    // Active lane highlight (faint)
-    const lEdge = proj(LC[pLane]-LW*0.44, ZF);
-    const rEdge = proj(LC[pLane]+LW*0.44, ZF);
-    ctx.fillStyle = 'rgba(124,58,237,0.04)';
+    // Active lane highlight — flashes red when a train is bearing down the player's lane
+    const lEdge     = proj(LC[pLane]-LW*0.44, ZF);
+    const rEdge     = proj(LC[pLane]+LW*0.44, ZF);
+    const trainNear = objects.some(o => o.type==='train' && o.lane===pLane && o.z < ZF*0.35);
+    ctx.fillStyle   = trainNear
+      ? `rgba(220,38,38,${0.10 + 0.07*Math.sin(tick*0.35)})`
+      : 'rgba(124,58,237,0.04)';
     ctx.beginPath();
     ctx.moveTo(lEdge.x, lEdge.y); ctx.lineTo(rEdge.x, rEdge.y);
     ctx.lineTo(LC[pLane]+LW*0.44, GY); ctx.lineTo(LC[pLane]-LW*0.44, GY);
@@ -959,12 +1008,46 @@ select:focus { outline: none; border-color: var(--think-c1); }
     ctx.beginPath(); ctx.ellipse(px,GY+2,17,4,0,0,Math.PI*2); ctx.fill();
   }
 
+  // ── Draw sparkle particles (coin collect effect) ───────
+  function drawParticles() {
+    for (const p of particles) {
+      ctx.fillStyle = `rgba(251,191,36,${p.life})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(1, 4*p.life), 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = `rgba(255,255,255,${p.life*0.8})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, 1.5*p.life), 0, Math.PI*2); ctx.fill();
+    }
+  }
+
+  // ── Draw inspector chasing from behind ─────────────────
+  function drawInspector() {
+    // Two alternating sprites for a running animation
+    const ISPR  = [' _ ','(>)','\\|/',' | ','/ \\'];
+    const ISPR2 = [' _ ','(>)','-|-',' | ','\\ /'];
+    const spr   = tick % 16 < 8 ? ISPR : ISPR2;
+    // Rises up from the bottom edge as inspClose approaches 1
+    const iy    = H - 12 - inspClose * 95;
+    const alert = inspClose > 0.72;
+    ctx.font    = "bold 12px 'Courier New',monospace";
+    ctx.fillStyle = alert ? '#ef4444' : '#60a5fa';
+    for (let r = 0; r < spr.length; r++) {
+      const rw = ctx.measureText(spr[r]).width;
+      ctx.fillText(spr[r], W/2 - rw/2, iy - (spr.length-1-r)*15);
+    }
+    if (alert) {
+      const a = 0.6 + 0.4*Math.sin(tick*0.25);
+      ctx.fillStyle = `rgba(239,68,68,${a})`;
+      ctx.font = "bold 10px 'Courier New',monospace";
+      ctx.fillText('INSPECTOR!', W/2-42, iy - spr.length*15 - 4);
+    }
+  }
+
   // ── Draw frame ─────────────────────────────────────────
   function draw() {
     drawBg();
     drawTrack();
     drawObjects();
     drawPlayer();
+    drawParticles();
 
     // Underground strip
     ctx.fillStyle = '#07070e';
@@ -973,12 +1056,23 @@ select:focus { outline: none; border-color: var(--think-c1); }
     ctx.strokeStyle = '#1a1a36'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(0,GY); ctx.lineTo(W,GY); ctx.stroke();
 
-    // HUD
+    drawInspector();
+
+    // HUD row 1: title / score
     ctx.font = "bold 13px 'Courier New',monospace";
     ctx.fillStyle = '#7c3aed'; ctx.fillText('SUBWAY SURFERS', 8, 21);
     ctx.fillStyle = '#06b6d4'; ctx.fillText(`SCORE  ${String(score).padStart(6,'0')}`, W-178, 21);
     ctx.font = "11px 'Courier New',monospace";
     ctx.fillStyle = '#35355a'; ctx.fillText(`${(score*5).toLocaleString()}m`, W/2-22, 21);
+    // HUD row 2: coin count / combo (placed in dark underground strip, left side)
+    ctx.font = "11px 'Courier New',monospace";
+    ctx.fillStyle = '#f59e0b'; ctx.fillText(`★ ${coinCount}`, 8, GY+18);
+    if (combo > 1) {
+      const ca = 0.65 + 0.35*Math.sin(tick*0.18);
+      ctx.fillStyle = `rgba(251,191,36,${ca})`;
+      ctx.font = "bold 11px 'Courier New',monospace";
+      ctx.fillText(`x${combo} COMBO`, 8, GY+33);
+    }
 
     // ── Floating station sign (ceiling area) ─────────────
     const pulse   = 0.82 + 0.18*Math.sin(tick*0.035);
