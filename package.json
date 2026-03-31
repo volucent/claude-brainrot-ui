@@ -1,5 +1,5 @@
 {
-  "name": "claude-stream-ui",
+  "name": "claude-brainrot-ui",
   "version": "0.1.0",
   "description": "Web UI for streaming Claude responses with extended thinking visualization",
   "type": "module",
