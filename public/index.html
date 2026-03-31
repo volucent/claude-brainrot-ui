@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Claude Stream</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<style>
+/* ── Reset & Base ─────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:          #09090d;
+  --surface:     #111118;
+  --surface2:    #1a1a26;
+  --border:      #1e1e2e;
+  --text:        #e2e2f0;
+  --muted:       #5c5c7a;
+  --user-bg:     #1d2d4a;
+  --user-border: #2563eb44;
+  --user-accent: #3b82f6;
+  --think-bg:    #100d1e;
+  --think-c1:    #7c3aed;
+  --think-c2:    #06b6d4;
+  --think-c3:    #a855f7;
+  --green:       #10b981;
+  --radius:      12px;
+  --font-mono:   'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
+  --font-sans:   'Inter', system-ui, sans-serif;
+}
+
+html, body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+/* ── Layout ───────────────────────────────────────────────── */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+
+/* ── Header ───────────────────────────────────────────────── */
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 0 10px;
+  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.logo-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, var(--think-c1), var(--think-c2));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+select, .toggle-btn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+select:hover, .toggle-btn:hover { border-color: var(--muted); }
+select:focus { outline: none; border-color: var(--think-c1); }
+
+.toggle-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.toggle-btn .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: background 0.2s;
+}
+
+.toggle-btn.active .dot { background: var(--think-c1); }
+.toggle-btn.active { border-color: var(--think-c1); color: var(--think-c3); }
+
+/* ── Messages ─────────────────────────────────────────────── */
+#messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+#messages::-webkit-scrollbar { width: 4px; }
+#messages::-webkit-scrollbar-track { background: transparent; }
+#messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: msg-in 0.2s ease;
+}
+
+@keyframes msg-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* User bubble */
+.message.user {
+  align-items: flex-end;
+}
+
+.message.user .bubble {
+  background: var(--user-bg);
+  border: 1px solid var(--user-border);
+  border-radius: var(--radius) var(--radius) 3px var(--radius);
+  padding: 10px 14px;
+  max-width: 75%;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Assistant bubble */
+.message.assistant {
+  align-items: flex-start;
+}
+
+.message.assistant .bubble {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius) var(--radius) var(--radius) 3px;
+  padding: 14px 16px;
+  max-width: 85%;
+  min-width: 120px;
+  width: 100%;
+}
+
+/* ── Thinking Block ───────────────────────────────────────── */
+@property --th-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes spin-grad { to { --th-angle: 360deg; } }
+@keyframes think-pulse {
+  0%, 100% { opacity: 0.7; }
+  50%       { opacity: 1; }
+}
+@keyframes dot1 { 0%,100%{opacity:.2} 16%{opacity:1} }
+@keyframes dot2 { 0%,100%{opacity:.2} 33%{opacity:1} }
+@keyframes dot3 { 0%,100%{opacity:.2} 50%{opacity:1} }
+@keyframes cursor-blink {
+  0%,100%{opacity:1}
+  50%{opacity:0}
+}
+@keyframes scanline {
+  0%   { transform: translateY(-100%); }
+  100% { transform: translateY(400%); }
+}
+
+.thinking-wrap {
+  margin-bottom: 10px;
+  position: relative;
+  border-radius: 9px;
+}
+
+/* Animated gradient border while streaming */
+.thinking-wrap.streaming::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 10.5px;
+  background: conic-gradient(
+    from var(--th-angle),
+    var(--think-c1) 0deg,
+    var(--think-c2) 120deg,
+    var(--think-c3) 240deg,
+    var(--think-c1) 360deg
+  );
+  animation: spin-grad 3s linear infinite;
+  z-index: 0;
+}
+
+.thinking-inner {
+  position: relative;
+  z-index: 1;
+  background: var(--think-bg);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+/* Scanline shimmer while active */
+.thinking-wrap.streaming .thinking-inner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    transparent 40%,
+    rgba(124, 58, 237, 0.06) 50%,
+    transparent 60%
+  );
+  pointer-events: none;
+  animation: scanline 3s linear infinite;
+}
+
+.thinking-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--think-c3);
+  cursor: pointer;
+  user-select: none;
+  border-bottom: 1px solid rgba(124, 58, 237, 0.15);
+}
+
+.thinking-header:hover { color: var(--think-c2); }
+
+.thinking-dots {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.thinking-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--think-c1);
+  display: inline-block;
+}
+
+.thinking-dots span:nth-child(1) { animation: dot1 1.2s ease-in-out infinite; }
+.thinking-dots span:nth-child(2) { animation: dot2 1.2s ease-in-out infinite; }
+.thinking-dots span:nth-child(3) { animation: dot3 1.2s ease-in-out infinite; }
+
+.thinking-header .chevron {
+  margin-left: auto;
+  font-size: 10px;
+  transition: transform 0.2s;
+  color: var(--muted);
+}
+
+.thinking-wrap.collapsed .chevron { transform: rotate(-90deg); }
+
+.thinking-body {
+  padding: 10px 14px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.7;
+  color: rgba(168, 85, 247, 0.75);
+  max-height: 280px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(124,58,237,0.3) transparent;
+}
+
+.thinking-wrap.collapsed .thinking-body { display: none; }
+
+.thinking-body::-webkit-scrollbar { width: 3px; }
+.thinking-body::-webkit-scrollbar-thumb { background: rgba(124,58,237,0.4); border-radius: 3px; }
+
+/* ── Response Content ─────────────────────────────────────── */
+.response-text {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.response-text p    { margin-bottom: 0.75em; }
+.response-text p:last-child { margin-bottom: 0; }
+.response-text h1,.response-text h2,.response-text h3 {
+  margin: 1em 0 0.4em;
+  font-weight: 600;
+  color: var(--text);
+}
+.response-text h1 { font-size: 1.3em; }
+.response-text h2 { font-size: 1.15em; }
+.response-text h3 { font-size: 1.05em; }
+.response-text ul,.response-text ol { margin: 0.5em 0 0.75em 1.4em; }
+.response-text li { margin-bottom: 0.2em; }
+.response-text strong { color: #f0f0ff; font-weight: 600; }
+.response-text em { color: #c4c4e0; }
+.response-text a  { color: var(--think-c2); text-decoration: none; }
+.response-text a:hover { text-decoration: underline; }
+
+.response-text code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: #a5f3fc;
+}
+
+.response-text pre {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  margin: 0.75em 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.response-text pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 12.5px;
+  color: #e2e8f0;
+}
+
+.response-text blockquote {
+  border-left: 3px solid var(--think-c1);
+  padding-left: 12px;
+  color: var(--muted);
+  margin: 0.75em 0;
+}
+
+.response-text hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1em 0;
+}
+
+.response-text table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.75em 0;
+  font-size: 13px;
+}
+
+.response-text th, .response-text td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.response-text th {
+  background: var(--surface2);
+  font-weight: 600;
+}
+
+/* Streaming cursor */
+.cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  background: var(--think-c2);
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  animation: cursor-blink 0.8s ease infinite;
+  margin-left: 1px;
+}
+
+/* ── Token usage badge ─────────────────────────────────────── */
+.usage-badge {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  margin-top: 6px;
+  text-align: right;
+}
+
+/* ── Welcome screen ───────────────────────────────────────── */
+#welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: 1;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  pointer-events: none;
+  user-select: none;
+}
+
+#welcome .big-icon {
+  font-size: 36px;
+  margin-bottom: 4px;
+  filter: grayscale(0.3);
+}
+
+#welcome h2 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* ── Input area ───────────────────────────────────────────── */
+#input-area {
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.input-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+#user-input {
+  flex: 1;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 10px 14px;
+  resize: none;
+  min-height: 44px;
+  max-height: 180px;
+  overflow-y: auto;
+  transition: border-color 0.15s;
+}
+
+#user-input:focus {
+  outline: none;
+  border-color: var(--think-c1);
+}
+
+#user-input::placeholder { color: var(--muted); }
+
+#send-btn {
+  background: linear-gradient(135deg, var(--think-c1), var(--think-c2));
+  border: none;
+  border-radius: 10px;
+  color: white;
+  font-size: 16px;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: opacity 0.15s, transform 0.1s;
+}
+
+#send-btn:hover:not(:disabled) { opacity: 0.9; transform: scale(1.04); }
+#send-btn:disabled { opacity: 0.35; cursor: not-allowed; transform: none; }
+
+.hint {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 6px;
+  text-align: center;
+}
+
+/* ── Error toast ──────────────────────────────────────────── */
+#error-toast {
+  display: none;
+  background: #2d1515;
+  border: 1px solid #7f1d1d;
+  color: #fca5a5;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+#error-toast.show { display: block; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- Header -->
+  <header>
+    <div class="logo">
+      <div class="logo-icon">✦</div>
+      Claude Stream
+    </div>
+    <div class="controls">
+      <button class="toggle-btn active" id="thinking-toggle" title="Toggle extended thinking">
+        <span class="dot"></span>
+        Thinking
+      </button>
+      <select id="model-select">
+        <option value="claude-sonnet-4-6">Sonnet 4.6</option>
+        <option value="claude-opus-4-6">Opus 4.6</option>
+        <option value="claude-haiku-4-5-20251001">Haiku 4.5</option>
+      </select>
+    </div>
+  </header>
+
+  <!-- Messages -->
+  <div id="messages">
+    <div id="welcome">
+      <div class="big-icon">✦</div>
+      <h2>Claude Stream</h2>
+      <p>Real-time streaming with extended thinking visualization</p>
+    </div>
+  </div>
+
+  <!-- Error -->
+  <div id="error-toast"></div>
+
+  <!-- Input -->
+  <div id="input-area">
+    <div class="input-row">
+      <textarea
+        id="user-input"
+        placeholder="Message Claude… (Shift+Enter for newline)"
+        rows="1"
+      ></textarea>
+      <button id="send-btn" title="Send (Enter)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="22" y1="2" x2="11" y2="13"></line>
+          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+        </svg>
+      </button>
+    </div>
+    <div class="hint">Enter to send · Shift+Enter for newline</div>
+  </div>
+
+</div>
+
+<script>
+// ── State ──────────────────────────────────────────────────
+const history = [];   // { role, content: string | array }
+let streaming = false;
+
+// ── DOM refs ───────────────────────────────────────────────
+const messagesEl  = document.getElementById('messages');
+const welcomeEl   = document.getElementById('welcome');
+const inputEl     = document.getElementById('user-input');
+const sendBtn     = document.getElementById('send-btn');
+const modelSelect = document.getElementById('model-select');
+const thinkToggle = document.getElementById('thinking-toggle');
+const errorToast  = document.getElementById('error-toast');
+
+// ── Marked config ──────────────────────────────────────────
+marked.setOptions({ breaks: true, gfm: true });
+
+// ── Thinking toggle ────────────────────────────────────────
+let thinkingEnabled = true;
+thinkToggle.addEventListener('click', () => {
+  thinkingEnabled = !thinkingEnabled;
+  thinkToggle.classList.toggle('active', thinkingEnabled);
+});
+
+// ── Auto-resize textarea ───────────────────────────────────
+inputEl.addEventListener('input', () => {
+  inputEl.style.height = 'auto';
+  inputEl.style.height = Math.min(inputEl.scrollHeight, 180) + 'px';
+});
+
+// ── Keyboard ───────────────────────────────────────────────
+inputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    send();
+  }
+});
+
+sendBtn.addEventListener('click', send);
+
+// ── Scroll to bottom ───────────────────────────────────────
+function scrollBottom() {
+  messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: 'smooth' });
+}
+
+// ── Show / hide error ──────────────────────────────────────
+function showError(msg) {
+  errorToast.textContent = msg;
+  errorToast.classList.add('show');
+  setTimeout(() => errorToast.classList.remove('show'), 8000);
+}
+
+// ── Create user message ────────────────────────────────────
+function addUserMessage(text) {
+  welcomeEl?.remove();
+
+  const el = document.createElement('div');
+  el.className = 'message user';
+  el.innerHTML = `<div class="bubble">${escapeHtml(text)}</div>`;
+  messagesEl.appendChild(el);
+  scrollBottom();
+}
+
+// ── Create assistant message shell ────────────────────────
+function createAssistantMessage() {
+  const wrap = document.createElement('div');
+  wrap.className = 'message assistant';
+
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+
+  // Thinking section (hidden until a thinking block arrives)
+  const thinkWrap = document.createElement('div');
+  thinkWrap.className = 'thinking-wrap streaming';
+  thinkWrap.style.display = 'none';
+
+  const thinkInner = document.createElement('div');
+  thinkInner.className = 'thinking-inner';
+
+  const thinkHeader = document.createElement('div');
+  thinkHeader.className = 'thinking-header';
+  thinkHeader.innerHTML = `
+    <div class="thinking-dots">
+      <span></span><span></span><span></span>
+    </div>
+    <span class="label">Thinking</span>
+    <span class="chevron">▼</span>
+  `;
+
+  const thinkBody = document.createElement('div');
+  thinkBody.className = 'thinking-body';
+
+  thinkHeader.addEventListener('click', () => {
+    thinkWrap.classList.toggle('collapsed');
+  });
+
+  thinkInner.append(thinkHeader, thinkBody);
+  thinkWrap.appendChild(thinkInner);
+
+  // Response area
+  const responseDiv = document.createElement('div');
+  responseDiv.className = 'response-text';
+
+  // Cursor (will move to wherever we're streaming)
+  const cursor = document.createElement('span');
+  cursor.className = 'cursor';
+
+  // Usage badge
+  const usageBadge = document.createElement('div');
+  usageBadge.className = 'usage-badge';
+  usageBadge.style.display = 'none';
+
+  bubble.append(thinkWrap, responseDiv, usageBadge);
+  wrap.appendChild(bubble);
+  messagesEl.appendChild(wrap);
+  scrollBottom();
+
+  // Raw accumulated strings (for history)
+  let thinkingText = '';
+  let responseText = '';
+  let currentBlock = null;
+
+  // Track whether we need to re-render markdown on next tick
+  let renderPending = false;
+  const scheduleRender = () => {
+    if (renderPending) return;
+    renderPending = true;
+    requestAnimationFrame(() => {
+      renderPending = false;
+      renderResponse();
+    });
+  };
+
+  const renderResponse = () => {
+    // Render markdown, then re-append cursor
+    responseDiv.innerHTML = marked.parse(responseText || '');
+    // Put cursor at the end of the last text node
+    if (streaming) {
+      const last = getDeepLastChild(responseDiv) || responseDiv;
+      last.appendChild(cursor);
+    }
+    scrollBottom();
+  };
+
+  return {
+    // Called when a new content block starts
+    onBlockStart(blockType) {
+      currentBlock = blockType;
+      if (blockType === 'thinking') {
+        thinkWrap.style.display = '';
+        // Auto-scroll thinking body
+      }
+      if (blockType === 'text') {
+        // cursor moves to response area
+        responseDiv.appendChild(cursor);
+      }
+    },
+
+    // Called with each delta
+    onThinking(text) {
+      thinkingText += text;
+      thinkBody.textContent = thinkingText;
+      thinkBody.scrollTop = thinkBody.scrollHeight;
+    },
+
+    onText(text) {
+      responseText += text;
+      scheduleRender();
+    },
+
+    // Called when a block ends
+    onBlockStop(blockType) {
+      if (blockType === 'thinking') {
+        // Freeze the thinking header: show char count
+        const label = thinkHeader.querySelector('.label');
+        label.textContent = `Thinking (${thinkingText.length.toLocaleString()} chars)`;
+        thinkWrap.classList.remove('streaming');
+      }
+      currentBlock = null;
+    },
+
+    // Called when stream is done
+    onDone(content, usage) {
+      cursor.remove();
+
+      // Final markdown render
+      if (responseText) {
+        responseDiv.innerHTML = marked.parse(responseText);
+      }
+
+      if (usage) {
+        usageBadge.style.display = '';
+        usageBadge.textContent =
+          `${(usage.input_tokens || 0).toLocaleString()} in · ${(usage.output_tokens || 0).toLocaleString()} out tokens`;
+      }
+
+      // Build content for history
+      // Use the content array returned by server (includes thinking blocks)
+      return content || [{ type: 'text', text: responseText }];
+    },
+  };
+}
+
+// ── Main send function ─────────────────────────────────────
+async function send() {
+  const text = inputEl.value.trim();
+  if (!text || streaming) return;
+
+  inputEl.value = '';
+  inputEl.style.height = 'auto';
+  setStreaming(true);
+
+  addUserMessage(text);
+  history.push({ role: 'user', content: text });
+
+  const msg = createAssistantMessage();
+
+  try {
+    const resp = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: history,
+        model: modelSelect.value,
+        thinking: thinkingEnabled,
+      }),
+    });
+
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ error: resp.statusText }));
+      throw new Error(err.error || resp.statusText);
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let finalContent = null;
+    let finalUsage = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        let evt;
+        try { evt = JSON.parse(line.slice(6)); } catch { continue; }
+
+        switch (evt.type) {
+          case 'block_start':  msg.onBlockStart(evt.block_type); break;
+          case 'thinking':     msg.onThinking(evt.text); break;
+          case 'text':         msg.onText(evt.text); break;
+          case 'block_stop':   msg.onBlockStop(evt.block_type); break;
+          case 'usage':        finalUsage = evt; break;
+          case 'done':         finalContent = evt.content; break;
+          case 'error':        throw new Error(evt.message);
+        }
+      }
+    }
+
+    const content = msg.onDone(finalContent, finalUsage);
+    history.push({ role: 'assistant', content });
+
+  } catch (err) {
+    msg.onDone(null, null);
+    showError(err.message);
+    // Remove the failed message from history
+    history.pop();
+  } finally {
+    setStreaming(false);
+    inputEl.focus();
+  }
+}
+
+function setStreaming(val) {
+  streaming = val;
+  sendBtn.disabled = val;
+  inputEl.disabled = val;
+}
+
+// ── Helpers ────────────────────────────────────────────────
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// Walk to the deepest last child (for cursor placement)
+function getDeepLastChild(el) {
+  if (!el.lastChild) return null;
+  let node = el.lastChild;
+  while (node.lastChild) node = node.lastChild;
+  // We need an element node to appendChild
+  let el2 = node.nodeType === 1 ? node : node.parentElement;
+  return el2 === el ? null : el2;
+}
+
+// Focus input on load
+inputEl.focus();
+</script>
+</body>
+</html>
