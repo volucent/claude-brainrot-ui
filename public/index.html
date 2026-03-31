@@ -701,7 +701,11 @@ select:focus { outline: none; border-color: var(--think-c1); }
   let stationTick = 0;             // ticks elapsed at current station
 
   let particles   = [];            // coin-collect sparkle particles {x,y,vx,vy,life}
+  let dustParts   = [];            // foot-dust particles while running
   let inspClose   = 0;             // inspector closeness [0..1]; rises over time
+  let nearMiss    = 0;             // frames of near-miss white flash remaining
+  let milestone   = '';            // last milestone text (e.g. "1000 m")
+  let msTick      = 0;             // countdown to hide milestone popup
 
   let animId    = null;            // requestAnimationFrame handle (null = paused)
 
@@ -754,6 +758,30 @@ select:focus { outline: none; border-color: var(--think-c1); }
     for (const p of particles) { p.x += p.vx; p.y += p.vy; p.vy += 0.1; p.life -= 0.04; }
     particles = particles.filter(p => p.life > 0);
 
+    // Foot dust while sprinting
+    if (!jumping && tick % 5 === 0) dustParts.push({
+      x: px + (Math.random()-0.5)*18, y: GY - 1,
+      vx: (Math.random()-0.5)*1.5, vy: -0.6 - Math.random(),
+      life: 0.35 + Math.random()*0.25,
+    });
+    for (const p of dustParts) { p.x += p.vx; p.y += p.vy; p.vy += 0.05; p.life -= 0.055; }
+    dustParts = dustParts.filter(p => p.life > 0);
+
+    // Near-miss: train just passed in the player's lane
+    for (const o of objects) {
+      if (o.type==='train' && o.lane===pLane && o.z <= ZN*1.15 && !o.missed) {
+        o.missed = true; nearMiss = 12;
+      }
+    }
+    if (nearMiss > 0) nearMiss--;
+
+    // Score milestone popup every 500 pts
+    const prevScore = ((tick-1)*0.4)|0;
+    if (score > 0 && Math.floor(score/500) > Math.floor(prevScore/500)) {
+      milestone = `${score.toLocaleString()} m`; msTick = 100;
+    }
+    if (msTick > 0) msTick--;
+
     if (--nTrain <= 0) {
       objects.push({ type:'train', lane:(Math.random()*3)|0, z:ZF,
         col: TCOLS[(Math.random()*TCOLS.length)|0] });
@@ -773,6 +801,25 @@ select:focus { outline: none; border-color: var(--think-c1); }
     }
     stationTick++;
     if (stationTick > (380/SPEED)|0) { stationTick=0; stationIdx=(stationIdx+1)%STATIONS.length; }
+  }
+
+  // ── Speed lines (radial streaks from VP) ──────────────
+  function drawSpeedLines() {
+    const spd       = Math.min((0.10 + tick*0.0001)*SPEED, 0.32*SPEED);
+    const intensity = Math.max(0, (spd/SPEED - 0.12) / 0.20); // ramps up as speed increases
+    if (intensity < 0.05) return;
+    const nLines = 18;
+    for (let i = 0; i < nLines; i++) {
+      const angle = (i/nLines)*Math.PI*2 + tick*0.004;
+      const dist  = 28 + (i%5)*14;
+      const len   = (80 + (i%4)*35) * intensity;
+      ctx.strokeStyle = `rgba(150,130,255,${0.07*intensity})`;
+      ctx.lineWidth   = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(VPX + Math.cos(angle)*dist, VPY + Math.sin(angle)*dist);
+      ctx.lineTo(VPX + Math.cos(angle)*(dist+len), VPY + Math.sin(angle)*(dist+len));
+      ctx.stroke();
+    }
   }
 
   // ── Draw background ────────────────────────────────────
@@ -826,6 +873,25 @@ select:focus { outline: none; border-color: var(--think-c1); }
         if (lx-tw-4 > 2) ctx.fillText(txt, lx-tw-4, y);
       } else {
         if (rx+4 < W-2) ctx.fillText(txt, rx+4, y);
+      }
+    }
+
+    // Ceiling light fixtures (perspective-scrolled, occasional flicker)
+    for (let i = 0; i < 8; i++) {
+      const t  = ((i/8) + scrollPh*0.55) % 1;
+      const z  = ZN + (ZF-ZN) * Math.pow(t, 0.38);
+      const s  = ZN / z;
+      const y  = VPY + (GY-VPY) * s;
+      if (y < VPY+10 || y > GY-14) continue;
+      const lx = VPX + (TL-VPX)*s + 22*s;
+      const rx = VPX + (TR-VPX)*s - 22*s;
+      const fl = (tick*11 + i*37) % 180 < 3 ? 0.2 : 1; // rare flicker
+      const al = Math.min(0.65, s*2.2) * fl;
+      for (const fx of [lx, rx]) {
+        ctx.fillStyle = `rgba(255,245,200,${al*0.28})`;
+        ctx.fillRect(fx-7*s, y-3, 14*s, 2.5*s);
+        ctx.fillStyle = `rgba(255,245,200,${al*0.10})`;
+        ctx.beginPath(); ctx.ellipse(fx, y-1.5, 16*s, 7*s, 0, 0, Math.PI*2); ctx.fill();
       }
     }
 
@@ -899,6 +965,19 @@ select:focus { outline: none; border-color: var(--think-c1); }
         ctx.fillStyle = 'rgba(0,0,0,0.28)';
         ctx.beginPath(); ctx.ellipse(cx,cy+1,tw*0.42,3.5*s,0,0,Math.PI*2); ctx.fill();
 
+        // Headlight beam cone (visible when approaching from far)
+        if (o.z > ZF*0.15) {
+          const grad = ctx.createLinearGradient(cx, ty+th*0.92, VPX, VPY);
+          grad.addColorStop(0, `rgba(255,235,140,${0.14*s})`);
+          grad.addColorStop(1, 'rgba(255,235,140,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(cx-tw*0.30, ty+th*0.96);
+          ctx.lineTo(cx+tw*0.30, ty+th*0.96);
+          ctx.lineTo(VPX+40, VPY+8); ctx.lineTo(VPX-40, VPY+8);
+          ctx.closePath(); ctx.fill();
+        }
+
         // Body
         ctx.fillStyle = o.col;
         ctx.fillRect(tx, ty, tw, th);
@@ -941,12 +1020,16 @@ select:focus { outline: none; border-color: var(--think-c1); }
         }
 
       } else if (o.type === 'coin') {
-        const r   = Math.max(2, 9*s);
-        const cy2 = cy - r*1.3;
+        const r    = Math.max(2, 9*s);
+        const cy2  = cy - r*1.3;
+        // Horizontal squish gives spinning illusion; each coin offset by its z
+        const spin = Math.abs(Math.cos(tick*0.12 + o.z*0.9)) * 0.85 + 0.15;
         ctx.fillStyle = '#f59e0b';
-        ctx.beginPath(); ctx.arc(cx,cy2,r,0,Math.PI*2); ctx.fill();
-        ctx.fillStyle = '#fde68a';
-        ctx.beginPath(); ctx.arc(cx,cy2,r*0.58,0,Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(cx,cy2, r*spin, r, 0,0,Math.PI*2); ctx.fill();
+        if (spin > 0.25) {
+          ctx.fillStyle = '#fde68a';
+          ctx.beginPath(); ctx.ellipse(cx,cy2, r*0.58*spin, r*0.58, 0,0,Math.PI*2); ctx.fill();
+        }
         ctx.fillStyle = '#d97706';
         ctx.beginPath(); ctx.arc(cx,cy2,r*0.24,0,Math.PI*2); ctx.fill();
 
@@ -1006,6 +1089,12 @@ select:focus { outline: none; border-color: var(--think-c1); }
     // Shadow
     ctx.fillStyle = 'rgba(0,0,0,0.32)';
     ctx.beginPath(); ctx.ellipse(px,GY+2,17,4,0,0,Math.PI*2); ctx.fill();
+
+    // Foot dust
+    for (const p of dustParts) {
+      ctx.fillStyle = `rgba(110,110,155,${p.life*0.55})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, 2.5*p.life), 0, Math.PI*2); ctx.fill();
+    }
   }
 
   // ── Draw sparkle particles (coin collect effect) ───────
@@ -1044,6 +1133,7 @@ select:focus { outline: none; border-color: var(--think-c1); }
   // ── Draw frame ─────────────────────────────────────────
   function draw() {
     drawBg();
+    drawSpeedLines();
     drawTrack();
     drawObjects();
     drawPlayer();
@@ -1057,6 +1147,22 @@ select:focus { outline: none; border-color: var(--think-c1); }
     ctx.beginPath(); ctx.moveTo(0,GY); ctx.lineTo(W,GY); ctx.stroke();
 
     drawInspector();
+
+    // Near-miss flash — briefly blinds the screen when a train just passed
+    if (nearMiss > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${nearMiss/12 * 0.38})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Score milestone popup (centred, floats up and fades)
+    if (msTick > 0) {
+      const alpha   = Math.min(1, msTick/20) * Math.min(1, msTick/100);
+      const floatY  = H/2 - 18 - (1 - msTick/100)*18;
+      ctx.font      = "bold 22px 'Courier New',monospace";
+      ctx.fillStyle = `rgba(251,191,36,${alpha})`;
+      const mtw = ctx.measureText(milestone).width;
+      ctx.fillText(milestone, W/2 - mtw/2, floatY);
+    }
 
     // HUD row 1: title / score
     ctx.font = "bold 13px 'Courier New',monospace";
