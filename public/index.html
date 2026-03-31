@@ -959,7 +959,6 @@ function createAssistantMessage() {
         const label = thinkHeader.querySelector('.label');
         label.textContent = `Thinking (${thinkingText.length.toLocaleString()} chars)`;
         thinkWrap.classList.remove('streaming');
-        asciiPause();
       }
       currentBlock = null;
     },
@@ -1081,8 +1080,9 @@ function getDeepLastChild(el) {
   return el2 === el ? null : el2;
 }
 
-// Focus input on load
+// Focus input on load and start animation immediately
 inputEl.focus();
+asciiPlay();
 </script>
 </body>
 </html>
