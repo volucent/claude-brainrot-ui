@@ -12,27 +12,64 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 const PORT = process.env.PORT || 3000;
+const DEFAULT_MODEL = 'claude-sonnet-4-6';
 
-app.post('/api/chat', async (req, res) => {
+function log(...args) {
+  console.log(`[${new Date().toISOString()}]`, ...args);
+}
+
+const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+
+function checkKey(res) {
   if (!process.env.ANTHROPIC_API_KEY) {
     res.status(500).json({ error: 'ANTHROPIC_API_KEY is not set. Copy .env.example to .env and add your key.' });
-    return;
+    return false;
   }
+  return true;
+}
 
-  const { messages, model = 'claude-sonnet-4-6', thinking = true } = req.body;
+// ── GET /api/models ────────────────────────────────────────
+app.get('/api/models', async (req, res) => {
+  if (!checkKey(res)) return;
+  log('GET /api/models');
+  try {
+    const result = await client.models.list();
+    const models = result.data.map(m => ({ id: m.id, display_name: m.display_name, created_at: m.created_at }));
+    log('models fetched:', models.map(m => m.id).join(', '));
+    res.json({ models });
+  } catch (err) {
+    log('ERROR /api/models:', err.status, err.message);
+    res.status(err.status || 500).json({ error: err.message, status: err.status });
+  }
+});
 
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders();
+// ── GET /api/test ──────────────────────────────────────────
+// Minimal non-streaming message to isolate auth/tier issues
+app.get('/api/test', async (req, res) => {
+  if (!checkKey(res)) return;
+  const model = req.query.model || DEFAULT_MODEL;
+  log(`GET /api/test  model=${model}`);
+  try {
+    const result = await client.messages.create({
+      model,
+      max_tokens: 16,
+      messages: [{ role: 'user', content: 'say hi' }],
+    });
+    log('test OK:', JSON.stringify(result));
+    res.json({ ok: true, result });
+  } catch (err) {
+    const body = { ok: false, status: err.status, message: err.message, error: err.error, headers: err.headers };
+    log('test ERROR:', JSON.stringify(body));
+    res.status(err.status || 500).json(body);
+  }
+});
 
-  const write = (data) => {
-    if (!res.writableEnded) res.write(`data: ${JSON.stringify(data)}\n\n`);
-  };
+// ── POST /api/chat ─────────────────────────────────────────
+app.post('/api/chat', async (req, res) => {
+  if (!checkKey(res)) return;
 
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const { messages, model = DEFAULT_MODEL, thinking = true } = req.body;
 
-  // Build params — thinking requires max_tokens > budget_tokens
   const params = {
     model,
     max_tokens: thinking ? 16000 : 8096,
@@ -44,18 +81,37 @@ app.post('/api/chat', async (req, res) => {
     params.thinking = { type: 'enabled', budget_tokens: 10000 };
   }
 
+  log(`POST /api/chat  model=${model}  thinking=${thinking}  messages=${messages?.length}  max_tokens=${params.max_tokens}`);
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  const write = (data) => {
+    if (!res.writableEnded) res.write(`data: ${JSON.stringify(data)}\n\n`);
+  };
+
   let currentBlockType = null;
-  let assistantContent = [];   // accumulate full content for history
+  let assistantContent = [];
   let currentBlockText = '';
+  let currentBlockSignature = '';
 
   try {
     const stream = await client.messages.create(params);
+    log('stream opened');
 
     for await (const event of stream) {
       switch (event.type) {
+        case 'message_start':
+          log('message_start  model:', event.message?.model, ' usage:', JSON.stringify(event.message?.usage));
+          break;
+
         case 'content_block_start':
           currentBlockType = event.content_block.type;
           currentBlockText = '';
+          currentBlockSignature = '';
+          log(`block_start  type=${currentBlockType}`);
           write({ type: 'block_start', block_type: currentBlockType });
           break;
 
@@ -66,32 +122,39 @@ app.post('/api/chat', async (req, res) => {
           } else if (event.delta.type === 'text_delta') {
             currentBlockText += event.delta.text;
             write({ type: 'text', text: event.delta.text });
+          } else if (event.delta.type === 'signature_delta') {
+            currentBlockSignature += event.delta.signature;
           }
           break;
 
         case 'content_block_stop':
+          log(`block_stop  type=${currentBlockType}  chars=${currentBlockText.length}`);
           if (currentBlockType === 'thinking') {
-            assistantContent.push({ type: 'thinking', thinking: currentBlockText });
+            assistantContent.push({ type: 'thinking', thinking: currentBlockText, signature: currentBlockSignature });
           } else if (currentBlockType === 'text') {
             assistantContent.push({ type: 'text', text: currentBlockText });
           }
           write({ type: 'block_stop', block_type: currentBlockType });
           currentBlockType = null;
           currentBlockText = '';
+          currentBlockSignature = '';
           break;
 
         case 'message_delta':
           if (event.usage) {
+            log('usage:', JSON.stringify(event.usage));
             write({ type: 'usage', input_tokens: event.usage.input_tokens, output_tokens: event.usage.output_tokens });
           }
           break;
 
         case 'message_stop':
+          log('message_stop');
           write({ type: 'done', content: assistantContent });
           break;
       }
     }
   } catch (err) {
+    log('ERROR /api/chat:', err.status, err.message, err.error ? JSON.stringify(err.error) : '');
     write({ type: 'error', message: err.message });
   } finally {
     res.end();
@@ -99,7 +162,7 @@ app.post('/api/chat', async (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`\n  Claude Stream UI  →  http://localhost:${PORT}\n`);
+  log(`Claude Stream UI  →  http://localhost:${PORT}`);
   if (!process.env.ANTHROPIC_API_KEY) {
     console.warn('  ⚠  ANTHROPIC_API_KEY not set — copy .env.example to .env\n');
   }
