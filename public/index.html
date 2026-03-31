@@ -657,9 +657,20 @@ select:focus { outline: none; border-color: var(--think-c1); }
   const SIGN_TEXTS = ['EXIT →','← EXIT','UPTOWN','DOWNTOWN','A','C','E','1','2','3','B','D','F','NO ENTRY','PLATFORM'];
   const SIGN_COLS  = ['#00933c','#003da5','#ee352e','#ff6319','#6cbe45','#996633','#808183'];
   const STATIONS   = ['TIMES SQ','BROOKLYN','WALL ST','HARLEM','FULTON ST','CANAL ST','PENN STA','GRAND CENTRAL','CONEY IS','FLATBUSH'];
+  const BG = [
+    { text:'SUBWAY',   x:20,   y:32, c:'#7c3aed66', sz:20 },
+    { text:'★ ★ ★',  x:180,  y:40, c:'#fbbf2455', sz:16 },
+    { text:'WILD',     x:330,  y:28, c:'#06b6d466', sz:22 },
+    { text:'▓▓▓▓',    x:480,  y:36, c:'#a855f755', sz:18 },
+    { text:'RUSH',     x:630,  y:30, c:'#ef444466', sz:20 },
+    { text:'SURFERS',  x:790,  y:38, c:'#7c3aed66', sz:20 },
+    { text:'♦ ♦ ♦',  x:980,  y:32, c:'#fbbf2455', sz:16 },
+    { text:'BLAZE',    x:1130, y:28, c:'#06b6d466', sz:22 },
+    { text:'░░░░░',    x:1290, y:36, c:'#a855f755', sz:18 },
+  ];
 
   // ── Game state ─────────────────────────────────────────
-  let tick=0, score=0, scrollPh=0;
+  let tick=0, score=0, scrollPh=0, bgScroll=0;
   let px=LC[1], pTargetX=LC[1], pLane=1, pFrame=0;
   let jumping=false, jumpT=0, nJump=80, nSwitch=140;
   let objects=[], nTrain=90, nCoin=30, nSign=110;
@@ -671,6 +682,7 @@ select:focus { outline: none; border-color: var(--think-c1); }
     tick++;
     score     = (tick * 0.4) | 0;
     scrollPh  = (scrollPh + 0.003) % 1;
+    bgScroll += 0.3;
 
     if (tick % 10 === 0) pFrame = (pFrame + 1) % 4;
 
@@ -715,6 +727,14 @@ select:focus { outline: none; border-color: var(--think-c1); }
     const g = ctx.createLinearGradient(0,0,0,VPY+30);
     g.addColorStop(0,'#03030a'); g.addColorStop(1,'#0c0c20');
     ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+    // Scrolling ceiling graffiti
+    for (const g of BG) {
+      ctx.font = `bold ${g.sz}px 'Courier New',monospace`;
+      ctx.fillStyle = g.c;
+      const x = ((g.x - bgScroll*0.28) % 1400 + 1400) % 1400;
+      if (x < 720) ctx.fillText(g.text, x, g.y);
+    }
 
     // Tunnel arch above VP
     ctx.fillStyle = '#131325';
