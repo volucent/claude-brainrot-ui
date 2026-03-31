@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Claude Stream</title>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<script src="https://www.youtube.com/iframe_api"></script>
 <style>
 /* ── Reset & Base ─────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -561,7 +560,7 @@ select:focus { outline: none; border-color: var(--think-c1); }
   <!-- Video pane -->
   <div id="video-pane">
     <div class="video-container">
-      <div id="yt-player"></div>
+      <canvas id="ascii-canvas" style="width:100%;height:100%;display:block;"></canvas>
     </div>
   </div>
 
@@ -621,18 +620,168 @@ select:focus { outline: none; border-color: var(--think-c1); }
 </div>
 
 <script>
-// ── YouTube IFrame API ─────────────────────────────────────
-let ytPlayer = null;
+// ── ASCII Subway Surfers ───────────────────────────────────
+(function () {
+  const canvas = document.getElementById('ascii-canvas');
+  const ctx    = canvas.getContext('2d');
+  const W = 640, H = 360;
+  canvas.width = W; canvas.height = H;
 
-function onYouTubeIframeAPIReady() {
-  ytPlayer = new YT.Player('yt-player', {
-    videoId: 'AqZ8Twh9NU4',
-    playerVars: { rel: 0, modestbranding: 1 },
-  });
-}
+  const MFONT = "14px 'Courier New',monospace";
+  ctx.font = MFONT;
+  const CW = ctx.measureText('M').width;
+  const CH = 18;
 
-function ytPlay()  { ytPlayer?.playVideo?.(); }
-function ytPause() { ytPlayer?.pauseVideo?.(); }
+  // 3 lanes: separators at y=50,140,230,320; floor = sep[i+1]-8
+  const SEP   = [50, 140, 230, 320];
+  const FLOOR = [132, 222, 312];
+  const PX    = 88; // player X
+
+  const FRAMES = [
+    [' O ', '/|\\', '/ \\'],
+    [' O ', '-|-', '/ \\'],
+    [' O ', '\\|/', '\\ /'],
+    [' O ', '/|\\', '\\ /'],
+  ];
+  const JUMP_SPR = ['\\O/', ' ^ ', '   '];
+
+  const TRAINS = [
+    { rows: ['╔══════╗','║[████]║','║──────║','╚══════╝'], color: '#dc2626' },
+    { rows: ['┌──────────┐','│[██][██]  │','│──────────│','└──────────┘'], color: '#ea580c' },
+    { rows: ['╔════════╗','║ ██████ ║','║ []  [] ║','╚════════╝'], color: '#b91c1c' },
+  ];
+
+  const BG = [
+    { text:'SUBWAY',   x:20,   y:32, c:'#7c3aed66', sz:20 },
+    { text:'★ ★ ★',  x:180,  y:40, c:'#fbbf2455', sz:16 },
+    { text:'WILD',    x:330,  y:28, c:'#06b6d466', sz:22 },
+    { text:'▓▓▓▓',   x:480,  y:36, c:'#a855f755', sz:18 },
+    { text:'RUSH',    x:630,  y:30, c:'#ef444466', sz:20 },
+    { text:'SURFERS', x:790,  y:38, c:'#7c3aed66', sz:20 },
+    { text:'♦ ♦ ♦', x:980,  y:32, c:'#fbbf2455', sz:16 },
+    { text:'BLAZE',   x:1130, y:28, c:'#06b6d466', sz:22 },
+    { text:'░░░░░',   x:1290, y:36, c:'#a855f755', sz:18 },
+  ];
+
+  const SLINES = Array.from({ length: 18 }, () => ({
+    x: Math.random() * W,
+    y: SEP[0] + 5 + Math.random() * (SEP[3] - SEP[0] - 10),
+    len: 4 + ((Math.random() * 8) | 0),
+    spd: 5 + Math.random() * 5,
+  }));
+
+  let tick=0, score=0, bgScroll=0;
+  let pAnim=0, pLane=1, jumping=false, jumpT=0;
+  let nJump=70, nSwitch=130, objects=[], nTrain=90, nCoin=30;
+  let animId=null, paused=true;
+
+  function update() {
+    tick++; score = (tick * 0.35) | 0; bgScroll += 0.65;
+    if (tick % 5 === 0) pAnim = (pAnim + 1) % 4;
+
+    if (--nJump <= 0) { jumping=true; jumpT=0; nJump = 80+((Math.random()*130)|0); }
+    if (jumping) { jumpT += 0.08; if (jumpT >= Math.PI) jumping = false; }
+
+    if (--nSwitch <= 0) {
+      const opts = [0,1,2].filter(l => l !== pLane);
+      pLane = opts[(Math.random()*2)|0];
+      nSwitch = 70 + ((Math.random()*150)|0);
+    }
+
+    const spd = Math.min(2.5 + tick*0.0018, 7);
+    for (const o of objects) o.x -= spd;
+    objects = objects.filter(o => o.x > -200);
+
+    if (--nTrain <= 0) {
+      objects.push({ type:'train', lane:(Math.random()*3)|0, x:W+10, design:TRAINS[(Math.random()*TRAINS.length)|0] });
+      nTrain = (65 + Math.random()*100)|0;
+    }
+    if (--nCoin <= 0) {
+      const lane = (Math.random()*3)|0;
+      const n = 3 + ((Math.random()*5)|0);
+      for (let i=0; i<n; i++) objects.push({ type:'coin', lane, x:W+10+i*CW*2.5 });
+      nCoin = (30 + Math.random()*50)|0;
+    }
+
+    for (const sl of SLINES) { sl.x -= sl.spd; if (sl.x + sl.len*CW < 0) sl.x = W + sl.len*CW; }
+  }
+
+  function draw() {
+    ctx.fillStyle = '#09090d'; ctx.fillRect(0,0,W,H);
+
+    // Graffiti wall
+    ctx.fillStyle = '#0b0b16'; ctx.fillRect(0,0,W,SEP[0]);
+    for (const g of BG) {
+      ctx.font = `bold ${g.sz}px 'Courier New',monospace`;
+      ctx.fillStyle = g.c;
+      const x = ((g.x - bgScroll*0.28) % 1400 + 1400) % 1400;
+      if (x < 720) ctx.fillText(g.text, x, g.y);
+    }
+
+    // Lane backgrounds
+    ctx.font = MFONT;
+    for (let i=0; i<3; i++) {
+      ctx.fillStyle = i%2===0 ? '#0c0c18' : '#0d0d1a';
+      ctx.fillRect(0, SEP[i], W, SEP[i+1]-SEP[i]);
+    }
+
+    // Lane separators
+    ctx.fillStyle = '#22223a';
+    const dashLine = '─'.repeat(Math.ceil(W/CW)+2);
+    for (const sy of SEP) ctx.fillText(dashLine, 0, sy + CH*0.65);
+
+    // Speed lines
+    ctx.fillStyle = '#18182e';
+    for (const sl of SLINES) ctx.fillText('─'.repeat(sl.len), sl.x, sl.y);
+
+    // Objects
+    for (const o of objects) {
+      const fy = FLOOR[o.lane];
+      if (o.type === 'train') {
+        ctx.fillStyle = o.design.color;
+        const rows = o.design.rows;
+        for (let r=0; r<rows.length; r++)
+          ctx.fillText(rows[r], o.x, fy - (rows.length-1-r)*CH);
+      } else {
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillText(tick%6<3 ? '♦' : '◆', o.x, fy - CH*0.7);
+      }
+    }
+
+    // Player
+    const fy = FLOOR[pLane];
+    const spr = jumping ? JUMP_SPR : FRAMES[pAnim];
+    const jOff = jumping ? -Math.sin(jumpT)*36 : 0;
+    ctx.fillStyle = '#e2e2f0';
+    for (let r=0; r<spr.length; r++)
+      ctx.fillText(spr[r], PX, fy + jOff - (spr.length-1-r)*CH);
+
+    // Underground
+    ctx.fillStyle = '#08080f';
+    ctx.fillRect(0, SEP[3]+CH, W, H-SEP[3]-CH);
+
+    // HUD
+    ctx.font = "bold 13px 'Courier New',monospace";
+    ctx.fillStyle = '#7c3aed'; ctx.fillText('SUBWAY SURFERS', 8, 21);
+    ctx.fillStyle = '#06b6d4'; ctx.fillText(`SCORE  ${String(score).padStart(6,'0')}`, W-178, 21);
+
+    // Paused overlay
+    if (paused) {
+      ctx.fillStyle = 'rgba(9,9,13,0.72)'; ctx.fillRect(0,0,W,H);
+      ctx.font = "bold 18px 'Courier New',monospace";
+      ctx.fillStyle = '#a855f7';
+      const pw = ctx.measureText('[ PAUSED ]').width;
+      ctx.fillText('[ PAUSED ]', (W-pw)/2, H/2);
+    }
+  }
+
+  function loop() { update(); draw(); animId = requestAnimationFrame(loop); }
+
+  draw(); // initial static frame
+
+  window.asciiPlay  = function () { if (!animId) { paused=false; animId=requestAnimationFrame(loop); } };
+  window.asciiPause = function () { if (animId) { cancelAnimationFrame(animId); animId=null; } paused=true; draw(); };
+}());
 
 // ── State ──────────────────────────────────────────────────
 const history = [];   // { role, content: string | array }
@@ -783,7 +932,7 @@ function createAssistantMessage() {
       currentBlock = blockType;
       if (blockType === 'thinking') {
         thinkWrap.style.display = '';
-        ytPlay();
+        asciiPlay();
       }
       if (blockType === 'text') {
         // cursor moves to response area
@@ -810,7 +959,7 @@ function createAssistantMessage() {
         const label = thinkHeader.querySelector('.label');
         label.textContent = `Thinking (${thinkingText.length.toLocaleString()} chars)`;
         thinkWrap.classList.remove('streaming');
-        ytPause();
+        asciiPause();
       }
       currentBlock = null;
     },
