@@ -670,21 +670,21 @@ select:focus { outline: none; border-color: var(--think-c1); }
   function update() {
     tick++;
     score     = (tick * 0.4) | 0;
-    scrollPh  = (scrollPh + 0.008) % 1;
+    scrollPh  = (scrollPh + 0.003) % 1;
 
-    if (tick % 7 === 0) pFrame = (pFrame + 1) % 4;
+    if (tick % 10 === 0) pFrame = (pFrame + 1) % 4;
 
-    if (--nJump <= 0) { jumping=true; jumpT=0; nJump=90+((Math.random()*150)|0); }
-    if (jumping) { jumpT += 0.05; if (jumpT >= Math.PI) jumping=false; }
+    if (--nJump <= 0) { jumping=true; jumpT=0; nJump=110+((Math.random()*180)|0); }
+    if (jumping) { jumpT += 0.032; if (jumpT >= Math.PI) jumping=false; }
 
     if (--nSwitch <= 0) {
       pLane     = [0,1,2].filter(l => l!==pLane)[(Math.random()*2)|0];
       pTargetX  = LC[pLane];
-      nSwitch   = 90 + ((Math.random()*180)|0);
+      nSwitch   = 120 + ((Math.random()*220)|0);
     }
-    px += (pTargetX - px) * 0.10;
+    px += (pTargetX - px) * 0.07;
 
-    const spd = Math.min(0.32 + tick*0.0005, 0.85);
+    const spd = Math.min(0.10 + tick*0.0001, 0.32);
     for (const o of objects) o.z -= spd;
     objects = objects.filter(o => o.z > ZN * 0.5);
 
